@@ -33,3 +33,20 @@ def episode_seeds(scenario_index: int, episode_index: int) -> dict[str, int]:
         raise ValueError('Некорректный индекс сценария или эпизода')
     base = 1_000 + (scenario_index * 1_000_000 + episode_index) * 3
     return {'train': base, 'validation': base + 1, 'test': base + 2}
+
+# Детерминированная сетка для Adaptive Dual, одна общая eta (ресурсы в рублях).
+# Настройка выполняется только по validation; не выбирается по test.
+DUAL_LAMBDA_GRID = (0.0, 0.03, 0.06, 0.09, 0.12)
+DUAL_MU_GRID = (0.0, 0.5, 1.0, 2.0, 4.0)
+DUAL_ETA_GRID = (1e-10, 1e-9, 1e-8, 1e-7, 1e-6)
+# Старые результаты репозитория использовали episode_index 0..199.
+FINAL_EPISODE_OFFSET = 200
+
+# Однофакторное сравнение ресурсов при baseline-потоке.
+# Базовый вариант (40 млн, 1,2 млн) уже входит в основной market test.
+RESOURCE_CASES = (
+    ('budget_20m', 20_000_000.0, 1_200_000.0),
+    ('budget_60m', 60_000_000.0, 1_200_000.0),
+    ('el_400k', 40_000_000.0, 400_000.0),
+    ('el_800k', 40_000_000.0, 800_000.0),
+)

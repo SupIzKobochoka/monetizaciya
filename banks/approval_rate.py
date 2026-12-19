@@ -1,10 +1,11 @@
 from dataclasses import dataclass
 from config import Config
+from banks.base import StaticBank
 from data import Application
 
 
 @dataclass(frozen=True)
-class ApprovalRateBank:
+class ApprovalRateBank(StaticBank):
     """Статический порог PD для максимизации доли одобрений."""
 
     cutoff: float

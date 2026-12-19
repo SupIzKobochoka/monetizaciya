@@ -7,6 +7,10 @@ import numpy as np
 
 from scenarios import SCENARIOS
 
+LABELS = {'approval_rate': 'Approval Rate', 'loss_based': 'Loss Based',
+          'profit_based': 'Profit Based', 'adaptive_dual': 'Adaptive Dual',
+          'offline_optimum': 'Offline Optimum (oracle)'}
+
 
 def client_metrics(row: dict[str, float], horizon: int) -> dict[str, float]:
     """Вычисляет дополнительные показатели только для графиков."""
@@ -26,9 +30,10 @@ def plot_results(summary: list[dict], output: Path) -> None:
     """Строит графики drift test со средним и стандартным отклонением."""
     names = [s.name for s in SCENARIOS]
     banks = list(dict.fromkeys(row['bank'] for row in summary))
-    labels = {'approval_rate': 'Approval Rate', 'loss_based': 'Loss Based', 'profit_based': 'Profit Based'}
+    labels = LABELS
     metrics = [
         ('expected_profit', 'Expected profit, million RUB', 1_000_000),
+        ('regret', 'Expected profit regret, million RUB', 1_000_000),
         ('realized_profit', 'Realized profit, million RUB', 1_000_000),
         ('budget_utilization', 'Budget utilization, %', 0.01),
         ('loss_utilization', 'EL limit utilization, %', 0.01),
@@ -69,7 +74,7 @@ def plot_results(summary: list[dict], output: Path) -> None:
 
 def plot_cutoffs(cutoffs: dict[str, dict[str, list[float]]], output: Path) -> None:
     """Строит эмпирические распределения порогов по эпизодам."""
-    labels = {'approval_rate': 'Approval Rate', 'loss_based': 'Loss Based', 'profit_based': 'Profit Based'}
+    labels = LABELS
     names = list(cutoffs)
     banks = list(next(iter(cutoffs.values())))
     fig, axes = plt.subplots(len(banks), 1, figsize=(13, 9), sharex=True)
@@ -84,3 +89,88 @@ def plot_cutoffs(cutoffs: dict[str, dict[str, list[float]]], output: Path) -> No
     fig.tight_layout()
     fig.savefig(output / 'cutoffs.png', dpi=150)
     plt.close(fig)
+
+
+def plot_trajectories(trajectories: dict, static_cutoffs: dict, scenario: str, output: Path) -> None:
+    """Test: средняя динамика ресурсов, прибыли, cutoff и множителей по заявкам."""
+    fig, axes = plt.subplots(2, 3, figsize=(16, 8), sharex=True)
+    specs = [
+        ('expected_profit', 'Cumulative expected profit, mln RUB', 1e6),
+        ('budget_utilization', 'Budget utilization, %', .01),
+        ('loss_utilization', 'EL utilization, %', .01),
+        ('reference_cutoff', 'Reference PD cutoff, %', .01),
+        ('lambda_budget', 'Budget dual variable', 1),
+        ('mu_loss', 'EL dual variable', 1),
+    ]
+    colors = {name: f'C{i}' for i, name in enumerate(trajectories)}
+    for ax, (metric, label, scale) in zip(axes.flat, specs):
+        for name, fields in trajectories.items():
+            if metric not in fields:
+                if metric == 'reference_cutoff' and name in static_cutoffs:
+                    ax.axhline(np.mean(static_cutoffs[name]) / scale, linestyle='--',
+                               color=colors[name], label=LABELS[name])
+                continue
+            mean = np.array(fields[metric]['mean']) / scale
+            std = np.array(fields[metric]['std']) / scale
+            x = np.arange(1, len(mean) + 1)
+            ax.plot(x, mean, color=colors[name], label=LABELS[name],
+                    linestyle='--' if name == 'offline_optimum' else '-')
+            lower, upper = mean - std, mean + std
+            if 'utilization' in metric or 'cutoff' in metric:
+                lower, upper = np.clip(lower, 0, 100), np.clip(upper, 0, 100)
+            elif metric in ('lambda_budget', 'mu_loss'):
+                lower = np.maximum(lower, 0)
+            ax.fill_between(x, lower, upper, color=colors[name], alpha=.10)
+        if 'utilization' in metric:
+            ax.axhline(100, color='gray', linestyle=':')
+        ax.set_ylabel(label)
+        ax.grid(alpha=.2)
+    for ax in axes[-1, :]:
+        ax.set_xlabel('Application number')
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc='upper center', bbox_to_anchor=(.5, .94), ncol=len(labels))
+    fig.suptitle(f'{scenario}: test trajectories, mean ± SD')
+    fig.tight_layout(rect=(0, 0, 1, .90))
+    fig.savefig(output / f'trajectories_{scenario}.png', dpi=150)
+    plt.close(fig)
+
+
+def plot_resource_sensitivity(summary: list[dict], output: Path) -> None:
+    """Однофакторное сравнение: одинаковый baseline-поток и пять лимитов."""
+    panels = [
+        ('budget', ('budget_20m', 'baseline', 'budget_60m'), 'Budget, mln RUB', 1e6),
+        ('loss_limit', ('el_400k', 'el_800k', 'baseline'), 'EL limit, mln RUB', 1e6),
+    ]
+    specs = [
+        ('expected_profit', 'Expected profit, mln RUB', 1e6),
+        ('regret', 'Regret, mln RUB', 1e6),
+        ('budget_utilization', 'Budget utilization, %', .01),
+        ('loss_utilization', 'EL utilization, %', .01),
+        ('default_rate', 'Default rate, %', .01),
+        ('approval_rate', 'Approval rate, %', .01),
+    ]
+    banks = list(dict.fromkeys(r['bank'] for r in summary))
+    indexed = {(r['scenario'], r['bank']): r for r in summary}
+    for metric, ylabel, scale in specs:
+        fig, axes = plt.subplots(1, 2, figsize=(13, 5), sharey=True)
+        for ax, (field, cases, xlabel, xscale) in zip(axes, panels):
+            for i, bank in enumerate(banks):
+                rows = [indexed[(case, bank)] for case in cases]
+                x = [r[field] / xscale for r in rows]
+                y = [r[metric + '_mean'] / scale for r in rows]
+                sd = [r[metric + '_std'] / scale for r in rows]
+                ax.errorbar(x, y, yerr=sd, color=f'C{i}', marker='o', capsize=3,
+                            linestyle='--' if bank == 'offline_optimum' else '-',
+                            label=LABELS[bank])
+                ax.set_xticks(x)
+            ax.set_xlabel(xlabel)
+            ax.grid(alpha=.2)
+            if 'utilization' in metric:
+                ax.axhline(100, color='gray', linestyle=':')
+        axes[0].set_ylabel(ylabel)
+        handles, labels = axes[0].get_legend_handles_labels()
+        fig.legend(handles, labels, loc='lower center', ncol=len(banks))
+        fig.suptitle('Resource sensitivity — baseline test, mean ± SD')
+        fig.tight_layout(rect=(0, .12, 1, .95))
+        fig.savefig(output / f'resources_{metric}.png', dpi=150)
+        plt.close(fig)

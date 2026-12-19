@@ -1,10 +1,11 @@
 from dataclasses import dataclass
 from config import Config
+from banks.base import StaticBank
 from data import Application
 
 
 @dataclass(frozen=True)
-class ProfitBasedBank:
+class ProfitBasedBank(StaticBank):
     """Статический порог PD для максимизации ожидаемой прибыли."""
 
     cutoff: float
